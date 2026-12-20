@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEON ROULETTE</title>
+  <style>
+    body { margin:0; font-family:system-ui,sans-serif; background:#070812; color:#eef3ff; padding:24px; }
+    .wrap { max-width:860px; margin:0 auto; display:grid; gap:16px; }
+    .card { background:#0e1226; border:1px solid rgba(0,245,255,.28); border-radius:14px; padding:16px; }
+    .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; }
+    input { background:#070917; color:#fff; border:1px solid #2b355c; border-radius:8px; padding:8px 10px; }
+    button { background:linear-gradient(135deg,#ff2a85,#9b5cff); color:#fff; border:none; border-radius:10px; padding:10px 18px; font-weight:700; cursor:pointer; }
+    button:disabled { opacity:.45; cursor:not-allowed; }
+    canvas { width:100%; max-width:360px; aspect-ratio:1/1; border-radius:50%; border:3px solid #00f5ff; display:block; margin:12px auto; }
+    .code { color:#00f5ff; font-family:monospace; }
+    .logs { display:grid; gap:8px; max-height:220px; overflow:auto; }
+    .log { background:#080b19; padding:8px 12px; border-radius:8px; font-size:13px; display:flex; justify-content:space-between; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card row">
+      <strong style="color:#00f5ff;letter-spacing:1.5px;">NEON ROULETTE</strong>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <input id="username" placeholder="아이디 (3~24자)" value="player_01" />
+        <button id="loginBtn" type="button">세션 시작</button>
+      </div>
+    </div>
+
+    <div class="card row">
+      <div>계정: <strong id="userView">-</strong></div>
+      <div>포인트: <strong id="pointsView" style="color:#ffd43b;">0 P</strong></div>
+      <div>오늘 1등: <strong id="r1View">0 / 2</strong></div>
+    </div>
+
+    <div class="card" style="text-align:center;">
+      <canvas id="wheel" width="380" height="380"></canvas>
+      <button id="spinBtn" type="button" disabled>룰렛 돌리기</button>
+      <div id="result" style="margin-top:12px;color:#9fb0db;">세션 시작 후 이용하세요.</div>
+    </div>
+
+    <div class="card">
+      <div style="margin-bottom:8px;color:#00f5ff;">내 당첨 내역</div>
+      <div id="logs" class="logs"></div>
+    </div>
+  </div>
+
+  <script>
+    const PRIZES = [
+      { id: "r1",   label: "1등", points: 10000, code: "PNT-10000", color: "#ff2a85" },
+      { id: "r2",   label: "2등", points: 5000,  code: "PNT-05000", color: "#9b5cff" },
+      { id: "r3",   label: "3등", points: 2000,  code: "PNT-02000", color: "#00f5ff" },
+      { id: "r4",   label: "4등", points: 1000,  code: "PNT-01000", color: "#22c55e" },
+      { id: "r5",   label: "5등", points: 500,   code: "PNT-00500", color: "#ffd43b" },
+      { id: "miss", label: "꽝",  points: 0,     code: "PNT-00000", color: "#1e2647" },
+    ];
+
+    const canvas = document.getElementById("wheel");
+    const ctx = canvas.getContext("2d");
+    const spinBtn = document.getElementById("spinBtn");
+    const loginBtn = document.getElementById("loginBtn");
+
+    let angle = 0;
+    let spinning = false;
+    let pendingId = null;
+
+    function drawWheel(rad = 0) {
+      const cx = canvas.width / 2, cy = canvas.height / 2, r = cx - 6;
+      const slice = (Math.PI * 2) / PRIZES.length;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      PRIZES.forEach((p, i) => {
+        const s = rad + i * slice, e = s + slice;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, s, e); ctx.closePath();
+        ctx.fillStyle = p.color; ctx.fill();
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(s + slice / 2);
+        ctx.textAlign = "right"; ctx.fillStyle = p.id === "miss" ? "#cbd5e1" : "#070812";
+        ctx.font = "bold 18px system-ui"; ctx.fillText(p.label, r - 18, 6); ctx.restore();
+      });
+    }
+
+    function spinTo(prizeId) {
+      return new Promise((resolve) => {
+        const idx = Math.max(0, PRIZES.findIndex((p) => p.id === prizeId));
+        const sliceDeg = 360 / PRIZES.length;
+        const target = idx * sliceDeg + sliceDeg / 2;
+        const cur = (angle * 180) / Math.PI;
+        const delta = 360 * 6 + (((270 - target - cur) % 360) + 360) % 360;
+        const start = angle, end = start + (delta * Math.PI) / 180, t0 = performance.now();
+        const step = (now) => {
+          const t = Math.min(1, (now - t0) / 3000);
+          angle = start + (end - start) * (1 - Math.pow(1 - t, 3));
+          drawWheel(angle);
+          if (t < 1) requestAnimationFrame(step); else { angle = end % (Math.PI * 2); resolve(); }
+        };
+        requestAnimationFrame(step);
+      });
+    }
+
+    async function refreshState() {
+      const res = await fetch("/api/roulette/state", { credentials: "same-origin" });
+      if (!res.ok) { spinBtn.disabled = true; return; }
+      const data = await res.json();
+      document.getElementById("userView").textContent = data.username;
+      document.getElementById("pointsView").textContent = `${Number(data.pointsBalance).toLocaleString()} P`;
+      document.getElementById("r1View").textContent = `${data.dailyCounts?.r1 || 0} / 2`;
+      document.getElementById("logs").innerHTML = (data.logs || []).map((l) =>
+        `<div class="log"><span>${l.prize_id} · +${l.points_awarded} P <span class="code">${l.prize_code}</span></span><span>${new Date(l.created_at).toLocaleTimeString("ko-KR")}</span></div>`
+      ).join("");
+      spinBtn.disabled = false;
+    }
+
+    loginBtn.addEventListener("click", async () => {
+      const username = document.getElementById("username").value.trim();
+      const res = await fetch("/api/auth/demo-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ username }),
+      });
+      if (res.ok) { pendingId = null; await refreshState(); }
+    });
+
+    spinBtn.addEventListener("click", async () => {
+      if (spinning) return;
+      spinning = true; spinBtn.disabled = true;
+      if (!pendingId) pendingId = crypto.randomUUID();
+      try {
+        const res = await fetch("/api/roulette/spin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": pendingId },
+          credentials: "same-origin",
+          body: JSON.stringify({ requestId: pendingId }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          document.getElementById("result").textContent = `차단/오류: ${data.error || res.status}`;
+          return;
+        }
+        pendingId = null;
+        await spinTo(data.prizeId);
+        const prize = PRIZES.find((p) => p.id === data.prizeId) || PRIZES[5];
+        document.getElementById("result").innerHTML =
+          `<strong>${prize.label}</strong> · +${Number(data.points_awarded).toLocaleString()} P (<span class="code">${data.prize_code}</span>)`;
+        await refreshState();
+      } finally {
+        spinning = false;
+        spinBtn.disabled = false;
+      }
+    });
+
+    drawWheel(angle);
+    refreshState();
+  </script>
+</body>
+</html>

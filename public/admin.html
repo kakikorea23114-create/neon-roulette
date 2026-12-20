@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEON ROULETTE ADMIN</title>
+  <style>
+    body { margin:0; font-family:system-ui,sans-serif; background:#070812; color:#eef3ff; padding:24px; }
+    .wrap { max-width:920px; margin:0 auto; display:grid; gap:16px; }
+    .card { background:#0e1226; border:1px solid rgba(0,245,255,.28); border-radius:14px; padding:16px; }
+    .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:14px; }
+    input { background:#070917; color:#fff; border:1px solid #2b355c; border-radius:8px; padding:9px 11px; width:100%; box-sizing:border-box; }
+    button { background:linear-gradient(135deg,#00f5ff,#3b82f6); color:#070812; border:none; border-radius:10px; padding:10px 16px; font-weight:800; cursor:pointer; }
+    button.warn { background:linear-gradient(135deg,#ff2a85,#f97316); color:#fff; }
+    button.ghost { background:#182042; color:#eef3ff; border:1px solid rgba(0,245,255,.3); }
+    table { width:100%; border-collapse:collapse; font-size:14px; }
+    th, td { padding:10px 8px; border-bottom:1px solid rgba(255,255,255,.08); text-align:left; }
+    .msg { font-size:13px; color:#00f5ff; min-height:20px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card row">
+      <strong style="color:#00f5ff;letter-spacing:1.2px;">NEON ROULETTE · 관리자 창</strong>
+      <a href="/" style="color:#9fb0db;text-decoration:none;">← 룰렛 화면으로</a>
+    </div>
+
+    <div class="card">
+      <div class="row" style="gap:12px;">
+        <div style="flex:1;min-width:240px;">
+          <label style="display:block;font-size:12px;color:#9fb0db;margin-bottom:4px;">ADMIN_TOKEN</label>
+          <input id="adminToken" type="password" placeholder="서버에 설정한 ADMIN_TOKEN 입력" />
+        </div>
+        <div style="display:flex;gap:8px;align-self:flex-end;">
+          <button id="loadBtn" type="button" class="ghost">유저 목록 불러오기</button>
+        </div>
+      </div>
+      <div id="statusMsg" class="msg" style="margin-top:10px;"></div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3 style="margin:0 0 10px;color:#00f5ff;">포인트 충전 / 차감</h3>
+        <div style="display:grid;gap:8px;">
+          <input id="chargeUser" placeholder="대상 아이디 (예: player_01)" />
+          <input id="chargeAmount" type="number" placeholder="금액 (예: 5000, 차감은 -500)" value="5000" />
+          <button id="chargeBtn" type="button">충전 실행</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 10px;color:#ff7ab6;">포인트 리셋</h3>
+        <div style="display:grid;gap:8px;">
+          <input id="resetUser" placeholder="대상 아이디 (예: player_01)" />
+          <input id="resetTarget" type="number" placeholder="초기화 목표 포인트 (기본 0)" value="0" />
+          <button id="resetBtn" type="button" class="warn">리셋 실행</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom:10px;">
+        <strong style="color:#00f5ff;">유저 잔액 현황</strong>
+        <input id="searchQ" placeholder="아이디 검색" style="max-width:220px;" />
+      </div>
+      <table>
+        <thead>
+          <tr><th>ID</th><th>아이디</th><th>잔액</th><th>상태</th><th>빠른 작업</th></tr>
+        </thead>
+        <tbody id="userTable"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const tokenEl = document.getElementById("adminToken");
+    const msgEl = document.getElementById("statusMsg");
+    tokenEl.value = sessionStorage.getItem("nr_admin_token") || "";
+
+    function headers() {
+      const t = tokenEl.value.trim();
+      sessionStorage.setItem("nr_admin_token", t);
+      return { "Content-Type": "application/json", "X-Admin-Token": t };
+    }
+
+    function selectUser(username) {
+      document.getElementById("chargeUser").value = username;
+      document.getElementById("resetUser").value = username;
+    }
+
+    async function loadUsers() {
+      const q = encodeURIComponent(document.getElementById("searchQ").value.trim());
+      const res = await fetch(`/api/admin/users?q=${q}`, { headers: headers() });
+      const data = await res.json();
+      if (!res.ok) { msgEl.textContent = `조회 실패: ${data.error || res.status}`; return; }
+      msgEl.textContent = `유저 ${data.users.length}명 불러옴`;
+      document.getElementById("userTable").innerHTML = data.users.map((u) => `
+        <tr>
+          <td>${u.id}</td>
+          <td><strong>${u.username}</strong></td>
+          <td style="color:#ffd43b;">${Number(u.points_balance).toLocaleString()} P</td>
+          <td>${u.is_blocked ? "차단" : "정상"}</td>
+          <td>
+            <button type="button" class="ghost" onclick="selectUser('${u.username}')">선택</button>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    document.getElementById("loadBtn").addEventListener("click", loadUsers);
+    document.getElementById("searchQ").addEventListener("input", loadUsers);
+
+    document.getElementById("chargeBtn").addEventListener("click", async () => {
+      const username = document.getElementById("chargeUser").value.trim();
+      const amount = Number(document.getElementById("chargeAmount").value);
+      const res = await fetch("/api/admin/points/charge", {
+        method: "POST", headers: headers(), body: JSON.stringify({ username, amount }),
+      });
+      const data = await res.json();
+      msgEl.textContent = res.ok
+        ? `${data.username} 잔액 변경 완료 → ${Number(data.balanceAfter).toLocaleString()} P`
+        : `충전 실패: ${data.error || res.status}`;
+      if (res.ok) loadUsers();
+    });
+
+    document.getElementById("resetBtn").addEventListener("click", async () => {
+      const username = document.getElementById("resetUser").value.trim();
+      const targetPoints = Number(document.getElementById("resetTarget").value);
+      const res = await fetch("/api/admin/points/reset", {
+        method: "POST", headers: headers(), body: JSON.stringify({ username, targetPoints }),
+      });
+      const data = await res.json();
+      msgEl.textContent = res.ok
+        ? `${data.username} 리셋 완료 (${Number(data.previousBalance).toLocaleString()} P → ${Number(data.balanceAfter).toLocaleString()} P)`
+        : `리셋 실패: ${data.error || res.status}`;
+      if (res.ok) loadUsers();
+    });
+
+    if (tokenEl.value) loadUsers();
+  </script>
+</body>
+</html>
