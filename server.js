@@ -304,7 +304,18 @@ app.get("/health", async (req, res) => {
     res.status(500).json({ ok: false, error: err.message });
   }
 });
-
+app.get("/api/roulette/state", requireAuth, async (req, res) => {
+  try {
+    const r = await pool.query(
+      "SELECT id, username, points, is_blocked FROM users WHERE id = $1",
+      [req.userId]
+    );
+    if (!r.rows[0]) return res.status(404).json({ error: "USER_NOT_FOUND" });
+    res.json({ ok: true, user: r.rows[0], points: r.rows[0].points });
+  } catch (err) {
+    res.status(500).json({ error: "STATE_FAILED", detail: err.message });
+  }
+});
 app.listen(PORT, () => {
   console.log(`Safe Roulette running on :${PORT}`);
 });
